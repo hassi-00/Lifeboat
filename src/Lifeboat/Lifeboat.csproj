@@ -10,7 +10,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>Lifeboat</AssemblyName>
     <RootNamespace>Lifeboat</RootNamespace>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <Product>Lifeboat</Product>
     <Description>Copia y restauración de Windows para reinstalar sin perder nada</Description>
     <Authors>Mohamed Hassi</Authors>
