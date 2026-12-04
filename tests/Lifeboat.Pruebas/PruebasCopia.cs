@@ -121,6 +121,36 @@ public sealed class PruebasCopia : IDisposable
     }
 
     [Fact]
+    public async Task La_comprobacion_detecta_una_copia_incompleta()
+    {
+        string origen = CrearCarpeta("Apuntes");
+        var extra = Catalogo.Extra(origen);
+        var r = await Copia.HacerAsync(Path.Combine(_tmp, "Disco"), [extra], new SinProgreso(), default);
+        Assert.Empty(Manifiesto.Comprobar(r.Carpeta));
+
+        Directory.Delete(Path.Combine(r.Carpeta, extra.Destino), true);
+        Assert.Single(Manifiesto.Comprobar(r.Carpeta));
+        Assert.Single(Manifiesto.Comprobar(Path.Combine(_tmp, "no-existe")));
+    }
+
+    [Fact]
+    public async Task La_restauracion_devuelve_un_resumen()
+    {
+        string origen = CrearCarpeta("Musica");
+        var r = await Copia.HacerAsync(Path.Combine(_tmp, "Disco"), [Catalogo.Extra(origen)], new SinProgreso(), default);
+        var res = await Restauracion.HacerAsync(r.Carpeta, Manifiesto.Leer(r.Carpeta)!.ElementosRestaurables(), new SinProgreso(), default);
+        Assert.Equal("✓ Musica", res.Resumen[0]);
+    }
+
+    [Fact]
+    public void Lee_los_programas_de_winget()
+    {
+        string json = Path.Combine(_tmp, "w.json");
+        File.WriteAllText(json, """{"Sources":[{"Packages":[{"PackageIdentifier":"Mozilla.Firefox"},{"PackageIdentifier":"7zip.7zip"}]}]}""");
+        Assert.Equal(["Mozilla.Firefox", "7zip.7zip"], Herramientas.IdsWinget(json));
+    }
+
+    [Fact]
     public void Las_rutas_del_perfil_se_adaptan_al_usuario_actual()
     {
         string perfil = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

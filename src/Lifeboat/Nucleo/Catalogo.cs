@@ -49,6 +49,8 @@ public sealed class ElementoCarpeta : Elemento
     public required Func<string?> Ruta { get; init; }
     public string[] Excluir { get; init; } = [];
     public string? Proceso { get; init; }
+    /// <summary>Aviso que se añade al resumen tras restaurar.</summary>
+    public string? NotaRestaurar { get; init; }
 
     public override bool Disponible => Ruta() is { } r && Directory.Exists(r);
 
@@ -73,7 +75,9 @@ public sealed class ElementoCarpeta : Elemento
         }
         Directory.CreateDirectory(destino);
         // /XO: si en el PC ya hay una versión más nueva de un archivo, no se pisa.
-        return await Sistema.RobocopyAsync(origen, destino, null, true, log, ct);
+        bool ok = await Sistema.RobocopyAsync(origen, destino, null, true, log, ct);
+        if (ok && NotaRestaurar is not null) log(Restauracion.Resumen + NotaRestaurar);
+        return ok;
     }
 
     public override (int Origen, int Copia)? Verificar(string raiz, CancellationToken ct) =>
@@ -166,10 +170,10 @@ public static class Catalogo
             Carpeta("ssh", T("Claves SSH", "SSH keys"), T("Carpeta .ssh (para programadores)", ".ssh folder (for developers)"),
                 () => Path.Combine(Perfil, ".ssh"), @"Archivos\.ssh"),
 
-            Navegador("chrome", "Google Chrome", Path.Combine(Local, @"Google\Chrome\User Data"), @"Aplicaciones\Chrome", "chrome"),
-            Navegador("edge", "Microsoft Edge", Path.Combine(Local, @"Microsoft\Edge\User Data"), @"Aplicaciones\Edge", "msedge"),
-            Navegador("firefox", "Mozilla Firefox", Path.Combine(Roaming, @"Mozilla\Firefox"), @"Aplicaciones\Firefox", "firefox"),
-            Navegador("brave", "Brave", Path.Combine(Local, @"BraveSoftware\Brave-Browser\User Data"), @"Aplicaciones\Brave", "brave"),
+            Navegador("chrome", "Google Chrome", Path.Combine(Local, @"Google\Chrome\User Data"), @"Aplicaciones\Chrome", "chrome", true),
+            Navegador("edge", "Microsoft Edge", Path.Combine(Local, @"Microsoft\Edge\User Data"), @"Aplicaciones\Edge", "msedge", true),
+            Navegador("firefox", "Mozilla Firefox", Path.Combine(Roaming, @"Mozilla\Firefox"), @"Aplicaciones\Firefox", "firefox", false),
+            Navegador("brave", "Brave", Path.Combine(Local, @"BraveSoftware\Brave-Browser\User Data"), @"Aplicaciones\Brave", "brave", true),
 
             new ElementoSistema
             {
@@ -230,10 +234,21 @@ public static class Catalogo
         Excluir = Basura, PorDefecto = porDefecto,
     };
 
-    private static ElementoCarpeta Navegador(string id, string nombre, string ruta, string destino, string proceso) => new()
+    /// <summary>
+    /// Chrome, Edge y Brave cifran las contraseñas con una clave de Windows (DPAPI) ligada al usuario y a esa
+    /// instalación: tras reinstalar no se pueden leer. Firefox las guarda con su propia clave y sí se recuperan.
+    /// </summary>
+    private static ElementoCarpeta Navegador(string id, string nombre, string ruta, string destino, string proceso, bool contrasenasLigadas) => new()
     {
         Id = id, Nombre = nombre, Grupo = Grupo.Aplicaciones, Ruta = () => ruta, Destino = destino, Proceso = proceso,
-        Descripcion = T("Marcadores, contraseñas guardadas, historial y extensiones", "Bookmarks, saved passwords, history and extensions"),
+        Descripcion = contrasenasLigadas
+            ? T("Marcadores, historial y extensiones. Las contraseñas no: inicia sesión en el navegador para sincronizarlas",
+                "Bookmarks, history and extensions. Not passwords: sign in to the browser to sync them")
+            : T("Marcadores, contraseñas guardadas, historial y extensiones", "Bookmarks, saved passwords, history and extensions"),
+        NotaRestaurar = contrasenasLigadas
+            ? T($"{nombre}: las contraseñas guardadas no se pueden recuperar al reinstalar Windows. Inicia sesión en el navegador para sincronizarlas.",
+                $"{nombre}: saved passwords cannot be recovered after reinstalling Windows. Sign in to the browser to sync them.")
+            : null,
         Excluir = Cachés,
     };
 }
@@ -271,6 +286,26 @@ public sealed class Manifiesto
     {
         try { return JsonSerializer.Deserialize<Manifiesto>(File.ReadAllText(Path.Combine(raiz, Archivo))); }
         catch { return null; }
+    }
+
+    /// <summary>Problemas de una copia que conviene saber antes de restaurar. Lista vacía si está bien.</summary>
+    public static List<string> Comprobar(string raiz)
+    {
+        var m = Leer(raiz);
+        if (m is null) return [T("Falta «lifeboat.json» o está dañado: esta carpeta no es una copia válida.", "«lifeboat.json» is missing or damaged: this folder is not a valid backup.")];
+        var problemas = new List<string>();
+        if (m.Elementos.Count == 0) problemas.Add(T("La copia está vacía.", "The backup is empty."));
+        foreach (var e in m.Elementos)
+        {
+            bool cifrado = m.Protegida && Proteccion.EsSensible(e.Id);
+            if (!cifrado && !Directory.Exists(Path.Combine(raiz, e.Destino)))
+                problemas.Add(T($"{e.Nombre}: no está en la copia (puede que se moviera o borrara).", $"{e.Nombre}: missing from the backup (it may have been moved or deleted)."));
+            else if (!e.Completo)
+                problemas.Add(T($"{e.Nombre}: se copió con problemas; puede que falte algo.", $"{e.Nombre}: copied with problems; something may be missing."));
+        }
+        if (m.Protegida && !Proteccion.PareceValido(raiz))
+            problemas.Add(T("Las contraseñas WiFi y la clave de Windows cifradas faltan o están dañadas.", "The encrypted WiFi passwords and Windows key are missing or damaged."));
+        return problemas;
     }
 
     /// <summary>Elementos de esta copia, enlazados con el catálogo para saber cómo restaurarlos.</summary>

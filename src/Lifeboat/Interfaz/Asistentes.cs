@@ -69,7 +69,7 @@ internal sealed class SelectorDestino : FlowLayoutPanel
 internal sealed class DialogoCopia : DialogoBase
 {
     private readonly SelectorDestino _destino = new();
-    private readonly ListaElementos _lista = new(Ancho, 250);
+    private readonly ListaElementos _lista = new(Ancho, 215);
     private readonly CheckBox _proteger = new()
     {
         Text = T("Proteger las contraseñas WiFi y la clave de Windows con una contraseña", "Protect WiFi passwords and the Windows key with a password"),
@@ -266,6 +266,7 @@ internal sealed class DialogoRestaurar : DialogoBase
         if (_copias.SelectedItem is not OpcionCopia o)
         {
             _raiz = null;
+            _problemas = [];
             _lista.Cargar([], false);
             return;
         }
@@ -276,11 +277,15 @@ internal sealed class DialogoRestaurar : DialogoBase
             .Where(e => Directory.Exists(Path.Combine(o.Ruta, e.Destino)) || (protegida && Proteccion.EsSensible(e.Id))).ToList();
         _lista.Cargar(elementos, false, e =>
             e.Id == "drivers" && !admin ? (false, T("Necesita abrir Lifeboat como administrador", "Requires opening Lifeboat as administrator")) : (true, null));
+        _problemas = Manifiesto.Comprobar(o.Ruta);
+        Revisar();
     }
+
+    private List<string> _problemas = [];
 
     private void Revisar()
     {
-        var avisos = _lista.Marcados.Select(e => e.AvisoRestaurar).Where(a => a is not null).Distinct().ToList();
+        var avisos = _problemas.Concat(_lista.Marcados.Select(e => e.AvisoRestaurar).Where(a => a is not null)!).Distinct().ToList();
         _avisos.Text = string.Join("\n", avisos.Select(a => "• " + a));
         _avisos.Visible = avisos.Count > 0;
         _empezar.Enabled = EnMarcha is null && _raiz is not null && _lista.Marcados.Any();
@@ -300,11 +305,14 @@ internal sealed class DialogoRestaurar : DialogoBase
         _progreso.Empezar(T("Empezando…", "Starting…"));
         try
         {
-            var (_, mal) = await Restauracion.HacerAsync(_raiz!, elementos, _progreso.Progreso, EnMarcha.Token, descifrada);
+            var r = await Restauracion.HacerAsync(_raiz!, elementos, _progreso.Progreso, EnMarcha.Token, descifrada);
+            int mal = r.Fallos;
             _progreso.Terminar(mal == 0
                 ? T("¡Listo! Reinicia el PC para terminar.", "Done! Restart the PC to finish.")
                 : T($"Terminado con {mal} aviso(s). Revisa los detalles; puedes volver a restaurar solo lo que falló.",
                     $"Finished with {mal} warning(s). Check the details; you can restore just what failed again."), mal == 0);
+            MessageBox.Show(this, string.Join("\n", r.Resumen) + "\n\n" + (mal == 0 ? T("Reinicia el PC para terminar.", "Restart the PC to finish.") : T("Puedes volver a restaurar solo lo que falló.", "You can restore just what failed again.")),
+                T("Resumen de la restauración", "Restore summary"), MessageBoxButtons.OK, mal == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
         catch (OperationCanceledException) { _progreso.Terminar(T("Restauración cancelada.", "Restore cancelled."), false); }
         catch (Exception ex) { _progreso.Terminar(ex.Message, false); }

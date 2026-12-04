@@ -27,7 +27,7 @@ No hay que instalar nada: es un único `.exe`.
 | | |
 |---|---|
 | **Tus archivos** | Documentos, Escritorio, Imágenes, Vídeos, Música, Descargas, partidas guardadas, claves SSH y cualquier otra carpeta que añadas |
-| **Navegadores** | Perfiles de Chrome, Edge, Firefox y Brave (marcadores, extensiones, sesiones), sin la caché |
+| **Navegadores** | Perfiles de Chrome, Edge, Firefox y Brave (marcadores, historial y extensiones), sin la caché. Las contraseñas de Firefox se recuperan; las de Chrome, Edge y Brave no, porque Windows las ata a la instalación: inicia sesión en el navegador para sincronizarlas |
 | **Programas** | La lista de todo lo instalado; al restaurar se reinstalan solos con `winget` |
 | **Redes WiFi** | Todas las redes guardadas con su contraseña |
 | **Drivers** | Los drivers de tu equipo, para que el Windows nuevo funcione aunque no tenga Internet |
@@ -40,6 +40,7 @@ Además:
 - **Datos sensibles cifrados**: las contraseñas WiFi y la clave de Windows se guardan protegidas con una contraseña (AES-256-GCM). Nunca se escriben en claro en el disco externo.
 - **Copia verificada**: al terminar cuenta los archivos del origen y de la copia y avisa si falta alguno.
 - **Aviso de espacio**: antes de empezar comprueba que la copia cabe en el disco.
+- **Restauración con resumen**: antes de empezar avisa si la copia está incompleta o dañada, y al terminar muestra qué se recuperó, cuántos programas se instalaron y deja en el Escritorio la lista de los que hay que instalar a mano.
 - **Guía paso a paso** para reinstalar Windows desde un USB.
 
 <p align="center">
@@ -108,7 +109,7 @@ Licencia [MIT](LICENSE).
 ### What it saves
 
 - **Your files**: Documents, Desktop, Pictures, Videos, Music, Downloads, saved games, SSH keys and any extra folder you add.
-- **Browsers**: Chrome, Edge, Firefox and Brave profiles (bookmarks, extensions, sessions), without the cache.
+- **Browsers**: Chrome, Edge, Firefox and Brave profiles (bookmarks, history, extensions), without the cache. Firefox passwords come back; Chrome, Edge and Brave passwords don't, because Windows ties them to the installation, so sign in to the browser to sync them.
 - **Programs**: the list of everything installed; on restore they reinstall themselves with `winget`.
 - **WiFi networks**: every saved network with its password.
 - **Drivers**: so the new Windows works even without Internet.

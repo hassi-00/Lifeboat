@@ -85,14 +85,30 @@ public static class Copia
     }
 }
 
+/// <summary>Resultado de una restauración, con un resumen legible de cada elemento.</summary>
+public sealed record ResultadoRestauracion(int Ok, int Fallos, List<string> Resumen)
+{
+    public void Deconstruct(out int ok, out int fallos) => (ok, fallos) = (Ok, Fallos);
+}
+
 public static class Restauracion
 {
+    /// <summary>Prefijo de las líneas del registro que van también al resumen final.</summary>
+    public const string Resumen = "» ";
+
     /// <param name="raizProtegida">Carpeta temporal con los datos protegidos ya descifrados, si la copia los tiene.</param>
-    public static async Task<(int Ok, int Fallos)> HacerAsync(string raiz, IReadOnlyList<Elemento> elementos, IProgress<Avance> progreso, CancellationToken ct,
-                                                              string? raizProtegida = null)
+    public static async Task<ResultadoRestauracion> HacerAsync(string raiz, IReadOnlyList<Elemento> elementos, IProgress<Avance> progreso, CancellationToken ct,
+                                                               string? raizProtegida = null)
     {
         var registro = new StringBuilder();
-        void Log(string s) { registro.AppendLine(s); progreso.Report(new Avance(0, 0, s, true)); }
+        var resumen = new List<string>();
+        var detalles = new List<string>();
+        void Log(string s)
+        {
+            if (s.StartsWith(Resumen)) { s = s[Resumen.Length..]; detalles.Add(s); }
+            registro.AppendLine(s);
+            progreso.Report(new Avance(0, 0, s, true));
+        }
         int ok = 0, mal = 0;
         // Primero drivers y WiFi (para tener red), luego programas y al final los archivos.
         var orden = elementos.OrderBy(e => e.Id switch { "drivers" => 0, "wifi" => 1, "programas" => 3, _ => 2 }).ToList();
@@ -103,10 +119,13 @@ public static class Restauracion
             progreso.Report(new Avance(i, orden.Count, T($"Restaurando {e.Nombre}…", $"Restoring {e.Nombre}…")));
             Log($"== {e.Nombre}");
             bool bien;
+            detalles.Clear();
             try { bien = await e.RestaurarAsync(raizProtegida is not null && Proteccion.EsSensible(e.Id) ? raizProtegida : raiz, Log, ct); }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { Log(ex.Message); bien = false; }
             if (bien) ok++; else mal++;
+            resumen.Add((bien ? "✓ " : "✗ ") + e.Nombre + (bien ? "" : T(" (mira los detalles)", " (see the details)")));
+            resumen.AddRange(detalles.Select(d => "    " + d));
         }
         progreso.Report(new Avance(orden.Count, orden.Count, T("Restauración terminada.", "Restore finished.")));
         try
@@ -115,7 +134,7 @@ public static class Restauracion
         }
         catch { } // la copia puede estar en un disco de solo lectura
         Registro.Escribir($"Restauración desde {raiz}: {ok} bien, {mal} con problemas");
-        return (ok, mal);
+        return new ResultadoRestauracion(ok, mal, resumen);
     }
 }
 

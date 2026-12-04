@@ -67,8 +67,23 @@ public static class Herramientas
             int c = await Sistema.EjecutarAsync("winget",
                 $"import -i \"{json}\" --ignore-unavailable --ignore-versions --accept-package-agreements --accept-source-agreements --disable-interactivity",
                 l => { if (l.Contains("Instal", StringComparison.OrdinalIgnoreCase) || l.Contains("Found", StringComparison.OrdinalIgnoreCase) || l.Contains("Encontr", StringComparison.OrdinalIgnoreCase)) log("  " + l); }, ct);
-            log(T("Los programas que no están en winget aparecen en «todos-los-programas.csv» de la copia.",
-                  "Programs not available in winget are listed in «todos-los-programas.csv» in the backup."));
+
+            // Resumen: qué paquetes de la lista están ya instalados y cuáles hay que instalar a mano.
+            var ids = IdsWinget(json);
+            var instalados = new StringBuilder();
+            await Sistema.EjecutarAsync("winget", "list --accept-source-agreements --disable-interactivity", l => instalados.AppendLine(l), ct);
+            string lista = instalados.ToString();
+            var faltan = ids.Where(id => !lista.Contains(id, StringComparison.OrdinalIgnoreCase)).ToList();
+            log(Restauracion.Resumen + T($"{ids.Count - faltan.Count} de {ids.Count} programas instalados.", $"{ids.Count - faltan.Count} of {ids.Count} programs installed."));
+            if (faltan.Count > 0)
+            {
+                string archivo = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), T("Programas por instalar (Lifeboat).txt", "Programs to install (Lifeboat).txt"));
+                await File.WriteAllLinesAsync(archivo, faltan, CancellationToken.None);
+                log(Restauracion.Resumen + T($"Faltan {faltan.Count}: la lista está en el Escritorio ({Path.GetFileName(archivo)}).",
+                                             $"{faltan.Count} missing: the list is on the Desktop ({Path.GetFileName(archivo)})."));
+            }
+            log(Restauracion.Resumen + T("Los programas que no están en winget aparecen en «todos-los-programas.csv» de la copia.",
+                                         "Programs not available in winget are listed in «todos-los-programas.csv» in the backup."));
             return c == 0;
         }
         catch (System.ComponentModel.Win32Exception)
@@ -77,6 +92,21 @@ public static class Herramientas
                   "winget is not available. Install «App Installer» from the Microsoft Store and try again."));
             return false;
         }
+    }
+
+    /// <summary>Identificadores de paquete del archivo de «winget export».</summary>
+    public static List<string> IdsWinget(string json)
+    {
+        var ids = new List<string>();
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(json));
+            foreach (var fuente in doc.RootElement.GetProperty("Sources").EnumerateArray())
+                foreach (var p in fuente.GetProperty("Packages").EnumerateArray())
+                    if (p.TryGetProperty("PackageIdentifier", out var id) && id.GetString() is { Length: > 0 } s) ids.Add(s);
+        }
+        catch { }
+        return ids;
     }
 
     // ---------------------------------------------------------------- WiFi
@@ -99,7 +129,7 @@ public static class Herramientas
         int ok = 0;
         foreach (var f in archivos)
             if (await Sistema.EjecutarAsync("netsh", $"wlan add profile filename=\"{f}\" user=all", null, ct, Sistema.Consola) == 0) ok++;
-        log(T($"Redes WiFi: {ok} de {archivos.Length} añadidas.", $"WiFi: {ok} of {archivos.Length} added."));
+        log(Restauracion.Resumen + T($"{ok} de {archivos.Length} redes añadidas.", $"{ok} of {archivos.Length} networks added."));
         return ok == archivos.Length;
     }
 
@@ -130,7 +160,7 @@ public static class Herramientas
         log(T("Instalando drivers…", "Installing drivers…"));
         int c = await Sistema.EjecutarAsync("pnputil.exe", $"/add-driver \"{Path.Combine(origen, "*.inf")}\" /subdirs /install", null, ct, Sistema.Consola);
         // 3010 = hace falta reiniciar
-        if (c == 3010) log(T("Drivers instalados. Reinicia el PC al terminar.", "Drivers installed. Restart the PC when finished."));
+        if (c == 3010) log(Restauracion.Resumen + T("Instalados. Reinicia el PC al terminar.", "Installed. Restart the PC when finished."));
         return c is 0 or 3010 or 259;
     }
 
@@ -143,7 +173,7 @@ public static class Herramientas
         if (!File.Exists(archivo)) return Task.FromResult(false);
         string destino = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), T("Datos de Windows (Lifeboat).txt", "Windows details (Lifeboat).txt"));
         File.Copy(archivo, destino, true);
-        log(T($"Datos de Windows: guardados en el Escritorio ({Path.GetFileName(destino)}).", $"Windows details: saved on the Desktop ({Path.GetFileName(destino)})."));
+        log(Restauracion.Resumen + T($"En el Escritorio: {Path.GetFileName(destino)}", $"On the Desktop: {Path.GetFileName(destino)}"));
         return Task.FromResult(true);
     }
 

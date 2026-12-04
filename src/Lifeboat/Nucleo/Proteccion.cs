@@ -77,6 +77,18 @@ public static class Proteccion
 
     public static bool HayProtegido(string raizCopia) => File.Exists(Path.Combine(raizCopia, Archivo));
 
+    /// <summary>El archivo existe y tiene la cabecera correcta (la contraseña se comprueba al descifrar).</summary>
+    public static bool PareceValido(string raizCopia)
+    {
+        try
+        {
+            using var f = File.OpenRead(Path.Combine(raizCopia, Archivo));
+            Span<byte> c = stackalloc byte[4];
+            return f.Length >= 48 && f.Read(c) == 4 && c.SequenceEqual(Cabecera);
+        }
+        catch { return false; }
+    }
+
     public static void Borrar(string? carpeta)
     {
         if (carpeta is null) return;
