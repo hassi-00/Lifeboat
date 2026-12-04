@@ -69,7 +69,14 @@ internal sealed class SelectorDestino : FlowLayoutPanel
 internal sealed class DialogoCopia : DialogoBase
 {
     private readonly SelectorDestino _destino = new();
-    private readonly ListaElementos _lista = new(Ancho, 300);
+    private readonly ListaElementos _lista = new(Ancho, 250);
+    private readonly CheckBox _proteger = new()
+    {
+        Text = T("Proteger las contraseñas WiFi y la clave de Windows con una contraseña", "Protect WiFi passwords and the Windows key with a password"),
+        AutoSize = true, Checked = true, Margin = new Padding(0, 2, 0, 4),
+    };
+    private readonly TextBox _clave = new() { UseSystemPasswordChar = true, Width = 200, Margin = new Padding(0, 0, 8, 0), PlaceholderText = T("Contraseña", "Password") };
+    private readonly TextBox _clave2 = new() { UseSystemPasswordChar = true, Width = 200, PlaceholderText = T("Repetir contraseña", "Repeat password") };
     private readonly Label _resumen = new() { AutoSize = true, Margin = new Padding(0, 6, 0, 0), MaximumSize = new Size(Ancho, 0) };
     private readonly Button _empezar = Estilo.Boton(T("Empezar copia", "Start backup"), true);
     private readonly Button _carpeta = Estilo.Boton(T("Añadir otra carpeta…", "Add another folder…"), false);
@@ -95,6 +102,15 @@ internal sealed class DialogoCopia : DialogoBase
         Agregar(_carpeta);
         Agregar(_resumen);
 
+        Titulo(T("3. Proteger los datos sensibles", "3. Protect sensitive data"));
+        Parrafo(T("Sin contraseña, quien encuentre el disco puede leer tus claves WiFi y la de Windows. Si la olvidas, solo se pierden esos datos: tus archivos se recuperan igual.",
+                  "Without a password, anyone who finds the drive can read your WiFi and Windows keys. If you forget it, only that data is lost: your files can still be restored."), true);
+        Agregar(_proteger);
+        var claves = Agregar(new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Estilo.Fondo });
+        claves.Controls.Add(_clave);
+        claves.Controls.Add(_clave2);
+        _proteger.CheckedChanged += (_, _) => _clave.Enabled = _clave2.Enabled = _proteger.Checked;
+
         var botones = Agregar(new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 12, 0, 0), BackColor = Estilo.Fondo });
         _empezar.Click += async (_, _) => await EmpezarAsync();
         _abrir.Visible = false;
@@ -114,17 +130,41 @@ internal sealed class DialogoCopia : DialogoBase
     {
         long total = _lista.TamanoMarcado, libre = _destino.Libre;
         string tam = Sistema.Bytes(total) + (_lista.Midiendo ? T(" (calculando…)", " (measuring…)") : "");
-        bool cabe = _destino.Ruta is null || libre == 0 || total < libre;
+        bool cabe = Cabe();
         _resumen.ForeColor = cabe ? Estilo.TextoSuave : Estilo.Rojo;
         _resumen.Text = T($"Tamaño aproximado: {tam}. Libre en el destino: {Sistema.Bytes(libre)}.", $"Approximate size: {tam}. Free at destination: {Sistema.Bytes(libre)}.")
                         + (cabe ? "" : T(" No cabe: elige otro disco o desmarca algo.", " It won't fit: choose another drive or untick something."));
         _empezar.Enabled = EnMarcha is null && _destino.Ruta is not null && _lista.Marcados.Any();
     }
 
+    private bool Cabe() => _destino.Ruta is null || _destino.Libre == 0 || _lista.TamanoMarcado < _destino.Libre;
+
     private async Task EmpezarAsync()
     {
         var elementos = _lista.Marcados.ToList();
         string destino = _destino.Ruta!;
+
+        // Comprobar el espacio antes de empezar, en vez de fallar a mitad.
+        if (!Cabe() && MessageBox.Show(this,
+                T($"La copia ocupa unos {Sistema.Bytes(_lista.TamanoMarcado)} y en el destino solo hay {Sistema.Bytes(_destino.Libre)} libres. Elige otro disco o desmarca algo.\n\n¿Empezar de todos modos?",
+                  $"The backup takes about {Sistema.Bytes(_lista.TamanoMarcado)} and the destination only has {Sistema.Bytes(_destino.Libre)} free. Choose another drive or untick something.\n\nStart anyway?"),
+                "Lifeboat", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+
+        string? contrasena = null;
+        if (_proteger.Checked && elementos.Any(e => Proteccion.EsSensible(e.Id)))
+        {
+            string? error = _clave.Text.Length < Proteccion.LongitudMinima
+                ? T($"La contraseña debe tener al menos {Proteccion.LongitudMinima} caracteres.", $"The password must be at least {Proteccion.LongitudMinima} characters long.")
+                : _clave.Text != _clave2.Text ? T("Las dos contraseñas no coinciden.", "The two passwords do not match.") : null;
+            if (error is not null)
+            {
+                MessageBox.Show(this, error, "Lifeboat", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _clave.Focus();
+                return;
+            }
+            contrasena = _clave.Text;
+        }
         if (Path.GetPathRoot(destino)!.Equals(Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase)
             && MessageBox.Show(this, T("Vas a guardar la copia en el disco del sistema (C:). Si formateas ese disco, la copia se perderá. ¿Continuar de todos modos?",
                                        "You are saving the backup on the system drive (C:). If you reinstall on that drive, the backup will be lost. Continue anyway?"),
@@ -132,17 +172,23 @@ internal sealed class DialogoCopia : DialogoBase
             return;
 
         EnMarcha = new CancellationTokenSource();
-        _empezar.Enabled = _carpeta.Enabled = _lista.Enabled = false;
+        _empezar.Enabled = _carpeta.Enabled = _lista.Enabled = _proteger.Enabled = _clave.Enabled = _clave2.Enabled = false;
         _destino.Activar(false);
         _progreso.Empezar(T("Empezando…", "Starting…"));
         try
         {
-            var (ok, mal, carpeta) = await Copia.HacerAsync(destino, elementos, _progreso.Progreso, EnMarcha.Token);
-            _hecha = carpeta;
+            var r = await Copia.HacerAsync(destino, elementos, _progreso.Progreso, EnMarcha.Token, contrasena);
+            _hecha = r.Carpeta;
             _abrir.Visible = true;
-            _progreso.Terminar(mal == 0
-                ? T($"¡Copia terminada! Todo guardado en {carpeta}", $"Backup finished! Everything saved in {carpeta}")
-                : T($"Copia terminada con {mal} aviso(s). Revisa los detalles. Guardada en {carpeta}", $"Backup finished with {mal} warning(s). Check the details. Saved in {carpeta}"), mal == 0);
+            string verificada = r.Faltan == 0
+                ? T($"Copia verificada: {r.Archivos:N0} archivos.", $"Backup verified: {r.Archivos:N0} files.")
+                : T($"{r.Archivos:N0} archivos copiados; faltan {r.Faltan:N0} que estaban en uso (mira los detalles).", $"{r.Archivos:N0} files copied; {r.Faltan:N0} were in use and are missing (see the details).");
+            bool bien = r.Fallos == 0 && r.Faltan == 0;
+            _progreso.Terminar((r.Fallos == 0
+                ? T("¡Copia terminada! ", "Backup finished! ")
+                : T($"Copia terminada con {r.Fallos} aviso(s). ", $"Backup finished with {r.Fallos} warning(s). ")) + verificada
+                + (r.Protegida ? T(" Datos sensibles cifrados.", " Sensitive data encrypted.") : "")
+                + T($" Guardada en {r.Carpeta}", $" Saved in {r.Carpeta}"), bien);
         }
         catch (OperationCanceledException) { _progreso.Terminar(T("Copia cancelada.", "Backup cancelled."), false); }
         catch (Exception ex) { _progreso.Terminar(ex.Message, false); }
@@ -150,7 +196,8 @@ internal sealed class DialogoCopia : DialogoBase
         {
             EnMarcha = null;
             _empezar.Text = T("Hacer otra copia", "Make another backup");
-            _carpeta.Enabled = _lista.Enabled = true;
+            _carpeta.Enabled = _lista.Enabled = _proteger.Enabled = true;
+            _clave.Enabled = _clave2.Enabled = _proteger.Checked;
             _destino.Activar(true);
             ActualizarResumen();
         }
@@ -224,7 +271,9 @@ internal sealed class DialogoRestaurar : DialogoBase
         }
         _raiz = o.Ruta;
         bool admin = Sistema.EsAdministrador();
-        var elementos = o.M.ElementosRestaurables().Where(e => Directory.Exists(Path.Combine(o.Ruta, e.Destino))).ToList();
+        bool protegida = Proteccion.HayProtegido(o.Ruta);
+        var elementos = o.M.ElementosRestaurables()
+            .Where(e => Directory.Exists(Path.Combine(o.Ruta, e.Destino)) || (protegida && Proteccion.EsSensible(e.Id))).ToList();
         _lista.Cargar(elementos, false, e =>
             e.Id == "drivers" && !admin ? (false, T("Necesita abrir Lifeboat como administrador", "Requires opening Lifeboat as administrator")) : (true, null));
     }
@@ -240,12 +289,18 @@ internal sealed class DialogoRestaurar : DialogoBase
     private async Task EmpezarAsync()
     {
         var elementos = _lista.Marcados.ToList();
+        string? descifrada = null;
+        if (Proteccion.HayProtegido(_raiz!) && elementos.Any(e => Proteccion.EsSensible(e.Id)))
+        {
+            descifrada = await PedirContrasenaAsync();
+            if (descifrada is null) return;
+        }
         EnMarcha = new CancellationTokenSource();
         _empezar.Enabled = _copias.Enabled = _lista.Enabled = false;
         _progreso.Empezar(T("Empezando…", "Starting…"));
         try
         {
-            var (_, mal) = await Restauracion.HacerAsync(_raiz!, elementos, _progreso.Progreso, EnMarcha.Token);
+            var (_, mal) = await Restauracion.HacerAsync(_raiz!, elementos, _progreso.Progreso, EnMarcha.Token, descifrada);
             _progreso.Terminar(mal == 0
                 ? T("¡Listo! Reinicia el PC para terminar.", "Done! Restart the PC to finish.")
                 : T($"Terminado con {mal} aviso(s). Revisa los detalles; puedes volver a restaurar solo lo que falló.",
@@ -255,15 +310,56 @@ internal sealed class DialogoRestaurar : DialogoBase
         catch (Exception ex) { _progreso.Terminar(ex.Message, false); }
         finally
         {
+            Proteccion.Borrar(descifrada);
             EnMarcha = null;
             _copias.Enabled = _lista.Enabled = true;
             Revisar();
         }
     }
 
+    /// <summary>Pide la contraseña de la copia hasta que sea correcta. Devuelve la carpeta descifrada o null si se cancela.</summary>
+    private async Task<string?> PedirContrasenaAsync()
+    {
+        string? error = null;
+        while (true)
+        {
+            using var d = new DialogoContrasena(error);
+            if (d.ShowDialog(this) != DialogResult.OK) return null;
+            UseWaitCursor = true;
+            try { return await Task.Run(() => Proteccion.Descifrar(_raiz!, d.Contrasena)); }
+            catch (System.Security.Cryptography.CryptographicException) { error = T("Contraseña incorrecta. Prueba otra vez.", "Wrong password. Try again."); }
+            finally { UseWaitCursor = false; }
+        }
+    }
+
     private sealed record OpcionCopia(string Ruta, Manifiesto M)
     {
         public override string ToString() => $"{M.Fecha:dd/MM/yyyy HH:mm} · {M.Equipo} · {Path.GetPathRoot(Ruta)?.TrimEnd('\\')}";
+    }
+}
+
+/// <summary>Ventana pequeña que pide la contraseña de una copia protegida.</summary>
+internal sealed class DialogoContrasena : DialogoBase
+{
+    private readonly TextBox _clave = new() { UseSystemPasswordChar = true, Width = 260 };
+
+    public string Contrasena => _clave.Text;
+
+    public DialogoContrasena(string? error) : base(T("Copia protegida", "Protected backup"))
+    {
+        Parrafo(T("Esta copia guarda las contraseñas WiFi y la clave de Windows cifradas. Escribe la contraseña que pusiste al hacerla.",
+                  "This backup keeps WiFi passwords and the Windows key encrypted. Enter the password you set when you made it."));
+        if (error is not null) Agregar(new Label { Text = error, AutoSize = true, ForeColor = Estilo.Rojo, Margin = new Padding(0, 0, 0, 6) });
+        Agregar(_clave);
+        var botones = Agregar(new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 12, 0, 0), BackColor = Estilo.Fondo });
+        var aceptar = Estilo.Boton(T("Aceptar", "OK"), true);
+        var cancelar = Estilo.Boton(T("Cancelar", "Cancel"), false);
+        aceptar.DialogResult = DialogResult.OK;
+        cancelar.DialogResult = DialogResult.Cancel;
+        botones.Controls.Add(aceptar);
+        botones.Controls.Add(cancelar);
+        AcceptButton = aceptar;
+        CancelButton = cancelar;
     }
 }
 

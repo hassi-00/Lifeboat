@@ -3,6 +3,12 @@ using static Lifeboat.Nucleo.Idioma;
 
 namespace Lifeboat.Nucleo;
 
+/// <summary>Resultado de una copia. Archivos y Faltan salen de la verificación de las carpetas.</summary>
+public sealed record ResultadoCopia(int Ok, int Fallos, string Carpeta, int Archivos, int Faltan, bool Protegida)
+{
+    public void Deconstruct(out int ok, out int fallos, out string carpeta) => (ok, fallos, carpeta) = (Ok, Fallos, Carpeta);
+}
+
 /// <summary>Progreso de una operación larga: elemento actual (i de n) y mensajes para el registro.</summary>
 public sealed record Avance(int Paso, int Total, string Texto, bool EsLog = false);
 
@@ -12,8 +18,9 @@ public static class Copia
     public static string NuevaCarpeta(string destino) =>
         Path.Combine(destino, "Lifeboat", $"{Environment.MachineName} {DateTime.Now:yyyy-MM-dd HHmm}");
 
-    public static async Task<(int Ok, int Fallos, string Carpeta)> HacerAsync(string destino, IReadOnlyList<Elemento> elementos,
-                                                                         IProgress<Avance> progreso, CancellationToken ct)
+    /// <param name="contrasena">Si se indica, las contraseñas WiFi y la clave de Windows se guardan cifradas.</param>
+    public static async Task<ResultadoCopia> HacerAsync(string destino, IReadOnlyList<Elemento> elementos,
+                                                        IProgress<Avance> progreso, CancellationToken ct, string? contrasena = null)
     {
         string raiz = NuevaCarpeta(destino);
         Directory.CreateDirectory(raiz);
@@ -27,7 +34,11 @@ public static class Copia
         var registro = new StringBuilder();
         void Log(string s) { registro.AppendLine(s); progreso.Report(new Avance(0, 0, s, true)); }
 
-        int ok = 0, mal = 0;
+        // Los datos sensibles se exportan a una carpeta temporal del PC y solo se escriben cifrados en la copia.
+        string? temporal = contrasena is not null && elementos.Any(e => Proteccion.EsSensible(e.Id)) ? Proteccion.CarpetaTemporal() : null;
+        int ok = 0, mal = 0, archivos = 0, faltan = 0;
+        try
+        {
         for (int i = 0; i < elementos.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -35,10 +46,21 @@ public static class Copia
             progreso.Report(new Avance(i, elementos.Count, T($"Copiando {e.Nombre}…", $"Copying {e.Nombre}…")));
             Log($"== {e.Nombre}");
             bool bien;
-            try { bien = await e.CopiarAsync(raiz, Log, ct); }
+            try { bien = await e.CopiarAsync(temporal is not null && Proteccion.EsSensible(e.Id) ? temporal : raiz, Log, ct); }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { Log(ex.Message); bien = false; }
             if (bien) ok++; else mal++;
+
+            // Verificación: se cuentan los archivos del origen y de la copia.
+            if (bien && e.Verificar(raiz, ct) is var (origen, copiados))
+            {
+                archivos += copiados;
+                int menos = Math.Max(0, origen - copiados);
+                faltan += menos;
+                Log(menos == 0
+                    ? T($"Verificado: {copiados} archivos.", $"Verified: {copiados} files.")
+                    : T($"Faltan {menos} de {origen} archivos (seguramente estaban en uso).", $"{menos} of {origen} files missing (probably in use)."));
+            }
             m.Elementos.Add(new Manifiesto.Entrada
             {
                 Id = e.Id, Nombre = e.Nombre, Destino = e.Destino, Completo = bien,
@@ -46,16 +68,28 @@ public static class Copia
             });
             m.Guardar(raiz); // se guarda tras cada paso: una copia a medias también se puede restaurar
         }
+        if (temporal is not null)
+        {
+            progreso.Report(new Avance(elementos.Count, elementos.Count, T("Cifrando los datos protegidos…", "Encrypting protected data…")));
+            Proteccion.Cifrar(temporal, raiz, contrasena!);
+            m.Protegida = true;
+            m.Guardar(raiz);
+            Log(T("Contraseñas WiFi y clave de Windows guardadas cifradas.", "WiFi passwords and Windows key saved encrypted."));
+        }
+        }
+        finally { Proteccion.Borrar(temporal); }
         progreso.Report(new Avance(elementos.Count, elementos.Count, T("Copia terminada.", "Backup finished.")));
         await File.WriteAllTextAsync(Path.Combine(raiz, "registro.txt"), registro.ToString(), Encoding.UTF8, CancellationToken.None);
-        Registro.Escribir($"Copia en {raiz}: {ok} bien, {mal} con problemas");
-        return (ok, mal, raiz);
+        Registro.Escribir($"Copia en {raiz}: {ok} bien, {mal} con problemas, {archivos} archivos verificados, {faltan} sin copiar");
+        return new ResultadoCopia(ok, mal, raiz, archivos, faltan, m.Protegida);
     }
 }
 
 public static class Restauracion
 {
-    public static async Task<(int Ok, int Fallos)> HacerAsync(string raiz, IReadOnlyList<Elemento> elementos, IProgress<Avance> progreso, CancellationToken ct)
+    /// <param name="raizProtegida">Carpeta temporal con los datos protegidos ya descifrados, si la copia los tiene.</param>
+    public static async Task<(int Ok, int Fallos)> HacerAsync(string raiz, IReadOnlyList<Elemento> elementos, IProgress<Avance> progreso, CancellationToken ct,
+                                                              string? raizProtegida = null)
     {
         var registro = new StringBuilder();
         void Log(string s) { registro.AppendLine(s); progreso.Report(new Avance(0, 0, s, true)); }
@@ -69,7 +103,7 @@ public static class Restauracion
             progreso.Report(new Avance(i, orden.Count, T($"Restaurando {e.Nombre}…", $"Restoring {e.Nombre}…")));
             Log($"== {e.Nombre}");
             bool bien;
-            try { bien = await e.RestaurarAsync(raiz, Log, ct); }
+            try { bien = await e.RestaurarAsync(raizProtegida is not null && Proteccion.EsSensible(e.Id) ? raizProtegida : raiz, Log, ct); }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { Log(ex.Message); bien = false; }
             if (bien) ok++; else mal++;

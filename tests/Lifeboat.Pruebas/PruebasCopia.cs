@@ -80,6 +80,47 @@ public sealed class PruebasCopia : IDisposable
     }
 
     [Fact]
+    public async Task La_copia_se_verifica_contando_archivos()
+    {
+        string origen = CrearCarpeta("Trabajos");
+        var r = await Copia.HacerAsync(Path.Combine(_tmp, "Disco"), [Catalogo.Extra(origen)], new SinProgreso(), default);
+
+        Assert.Equal(2, r.Archivos); // node_modules se excluye
+        Assert.Equal(0, r.Faltan);
+        Assert.False(r.Protegida);
+    }
+
+    [Fact]
+    public async Task Con_contrasena_la_clave_de_Windows_no_queda_en_claro()
+    {
+        var windows = Catalogo.Todos().Where(e => e.Id == "windows").ToList();
+        var r = await Copia.HacerAsync(Path.Combine(_tmp, "Disco"), windows, new SinProgreso(), default, "secreto123");
+
+        Assert.True(r.Protegida);
+        Assert.True(Proteccion.HayProtegido(r.Carpeta));
+        Assert.False(File.Exists(Path.Combine(r.Carpeta, @"Sistema\Windows\windows.txt")));
+        Assert.True(Manifiesto.Leer(r.Carpeta)!.Protegida);
+
+        string descifrada = Proteccion.Descifrar(r.Carpeta, "secreto123");
+        try { Assert.Contains("Windows", File.ReadAllText(Path.Combine(descifrada, @"Sistema\Windows\windows.txt"))); }
+        finally { Proteccion.Borrar(descifrada); }
+    }
+
+    [Fact]
+    public void Una_contrasena_incorrecta_no_descifra()
+    {
+        string datos = Path.Combine(_tmp, "datos");
+        Directory.CreateDirectory(datos);
+        File.WriteAllText(Path.Combine(datos, "clave.txt"), "ABCDE-12345");
+        string copia = Path.Combine(_tmp, "copia");
+        Directory.CreateDirectory(copia);
+        Proteccion.Cifrar(datos, copia, "correcta");
+
+        Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() => Proteccion.Descifrar(copia, "otra"));
+        Assert.DoesNotContain("ABCDE", File.ReadAllText(Path.Combine(copia, Proteccion.Archivo), System.Text.Encoding.Latin1));
+    }
+
+    [Fact]
     public void Las_rutas_del_perfil_se_adaptan_al_usuario_actual()
     {
         string perfil = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

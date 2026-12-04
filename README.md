@@ -37,6 +37,9 @@ Además:
 
 - **Imagen completa del sistema**: una copia exacta del disco C: con la herramienta de Windows (`wbadmin`) para recuperar el PC entero si el disco se rompe.
 - **Copia automática semanal**: tus carpetas personales se copian cada semana al disco que elijas, sin que tengas que acordarte.
+- **Datos sensibles cifrados**: las contraseñas WiFi y la clave de Windows se guardan protegidas con una contraseña (AES-256-GCM). Nunca se escriben en claro en el disco externo.
+- **Copia verificada**: al terminar cuenta los archivos del origen y de la copia y avisa si falta alguno.
+- **Aviso de espacio**: antes de empezar comprueba que la copia cabe en el disco.
 - **Guía paso a paso** para reinstalar Windows desde un USB.
 
 <p align="center">
@@ -58,7 +61,9 @@ Al restaurar **no se borra nada**: si en el PC ya hay una versión más nueva de
 ## Seguridad y privacidad
 
 - Todo se queda en tu disco: Lifeboat no se conecta a ningún servidor (solo `winget` descarga los programas al restaurar).
-- Las contraseñas WiFi se guardan en texto claro dentro de la copia (es como Windows las exporta): guarda el disco en un sitio seguro.
+- Las contraseñas WiFi y la clave de Windows se exportan a una carpeta temporal del PC, se cifran con la contraseña que eliges (AES-256-GCM, clave derivada con PBKDF2-SHA256 de 600.000 iteraciones) y solo entonces se guardan en el disco, en `protegido.lifeboat`. Al restaurar se descifran en una carpeta temporal que se borra al terminar.
+- Si olvidas la contraseña solo se pierden esos datos: tus archivos se restauran igual.
+- Los perfiles de los navegadores se copian tal cual: guarda el disco en un sitio seguro.
 - Cada copia incluye `registro.txt` con todo lo que se hizo, y el programa guarda su registro en `%LOCALAPPDATA%\Lifeboat`.
 
 ## Origen del proyecto
@@ -80,10 +85,12 @@ C# / .NET 10 / WinForms, sin dependencias externas. Usa las herramientas que ya 
 .\build.ps1        # pruebas + dist\Lifeboat-<versión>-windows.exe
 ```
 
+GitHub Actions ejecuta las pruebas en cada cambio y, al subir una etiqueta `vX.Y.Z`, genera el `.exe` y publica la versión con su SHA-256.
+
 ```
 src/Lifeboat/Nucleo     copia, restauración, catálogo de elementos, herramientas de Windows
 src/Lifeboat/Interfaz   ventanas y asistentes
-tests/Lifeboat.Pruebas  pruebas de copia y restauración (xUnit)
+tests/Lifeboat.Pruebas  pruebas de copia, restauración, verificación y cifrado (xUnit)
 ```
 
 Licencia [MIT](LICENSE).
@@ -107,6 +114,8 @@ Licencia [MIT](LICENSE).
 - **Drivers**: so the new Windows works even without Internet.
 - **Windows info**: product key, version and network settings in a `.txt`.
 
+Sensitive data (WiFi passwords and the Windows key) is **encrypted with a password** (AES-256-GCM) and never written in plain text to the drive. Each backup is **verified** by counting files, and Lifeboat checks there is **enough space** before starting.
+
 Plus a **full system image** of C: (`wbadmin`), an **automatic weekly backup** of your personal folders, and a **step-by-step guide** to reinstalling Windows from a USB stick.
 
 ### How to use it
@@ -121,7 +130,7 @@ Restoring **never deletes anything**: if the PC already has a newer version of a
 
 ### Privacy
 
-Everything stays on your drive; Lifeboat talks to no server (only `winget` downloads programs on restore). WiFi passwords are stored in plain text inside the backup, the way Windows exports them, so keep the drive somewhere safe.
+Everything stays on your drive; Lifeboat talks to no server (only `winget` downloads programs on restore). WiFi passwords and the Windows key are exported to a temporary folder on the PC, encrypted with your password (AES-256-GCM, PBKDF2-SHA256 key) and only then written to the drive. Browser profiles are copied as they are, so keep the drive somewhere safe.
 
 ### Background
 

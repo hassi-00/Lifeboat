@@ -136,6 +136,17 @@ public static class Herramientas
 
     // ---------------------------------------------------------------- información de Windows
 
+    /// <summary>Al restaurar, deja «windows.txt» en el Escritorio para tener la clave a mano.</summary>
+    public static Task<bool> DejarInfoWindows(string origen, Action<string> log, CancellationToken ct)
+    {
+        string archivo = Path.Combine(origen, "windows.txt");
+        if (!File.Exists(archivo)) return Task.FromResult(false);
+        string destino = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), T("Datos de Windows (Lifeboat).txt", "Windows details (Lifeboat).txt"));
+        File.Copy(archivo, destino, true);
+        log(T($"Datos de Windows: guardados en el Escritorio ({Path.GetFileName(destino)}).", $"Windows details: saved on the Desktop ({Path.GetFileName(destino)})."));
+        return Task.FromResult(true);
+    }
+
     public static async Task<bool> GuardarInfoWindowsAsync(string dest, Action<string> log, CancellationToken ct)
     {
         Directory.CreateDirectory(dest);

@@ -120,9 +120,19 @@ public static class Sistema
     }
 
     /// <summary>Tamaño de una carpeta (rápido, ignora lo que no se puede leer).</summary>
-    public static long Tamano(string carpeta, ICollection<string>? excluir, CancellationToken ct)
+    public static long Tamano(string carpeta, ICollection<string>? excluir, CancellationToken ct) => Contar(carpeta, excluir, ct).Bytes;
+
+    /// <summary>
+    /// Archivos y bytes de una carpeta, con las mismas exclusiones que robocopy /XD (por nombre de carpeta,
+    /// o por ruta final si la exclusión lleva «\»). No sigue enlaces.
+    /// </summary>
+    public static (int Archivos, long Bytes) Contar(string carpeta, IEnumerable<string>? excluir, CancellationToken ct)
     {
+        if (!Directory.Exists(carpeta)) return (0, 0);
+        var nombres = excluir?.Where(e => !e.Contains('\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rutas = excluir?.Where(e => e.Contains('\\')).Select(e => "\\" + e).ToList();
         long total = 0;
+        int n = 0;
         var pila = new Stack<string>();
         pila.Push(carpeta);
         var opciones = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
@@ -132,16 +142,17 @@ public static class Sistema
             var dir = pila.Pop();
             try
             {
-                foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", opciones)) total += f.Length;
+                foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", opciones)) { total += f.Length; n++; }
                 foreach (var d in Directory.EnumerateDirectories(dir, "*", opciones))
                 {
-                    if (excluir is not null && excluir.Contains(Path.GetFileName(d))) continue;
+                    if (nombres is not null && nombres.Contains(Path.GetFileName(d))) continue;
+                    if (rutas is not null && rutas.Any(r => d.EndsWith(r, StringComparison.OrdinalIgnoreCase))) continue;
                     pila.Push(d);
                 }
             }
             catch { }
         }
-        return total;
+        return (n, total);
     }
 
     public static string Bytes(long b) => b switch

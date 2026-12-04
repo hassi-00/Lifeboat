@@ -37,6 +37,9 @@ public abstract class Elemento
     /// <summary>Aviso que hay que mostrar antes de restaurar (p. ej. cerrar el navegador).</summary>
     public virtual string? AvisoRestaurar => null;
 
+    /// <summary>Archivos en el origen y en la copia, para comprobar que no falta nada. null si no se puede contar.</summary>
+    public virtual (int Origen, int Copia)? Verificar(string raizCopia, CancellationToken ct) => null;
+
     public override string ToString() => Nombre;
 }
 
@@ -73,6 +76,9 @@ public sealed class ElementoCarpeta : Elemento
         return await Sistema.RobocopyAsync(origen, destino, null, true, log, ct);
     }
 
+    public override (int Origen, int Copia)? Verificar(string raiz, CancellationToken ct) =>
+        Ruta() is { } r ? (Sistema.Contar(r, Excluir, ct).Archivos, Sistema.Contar(Path.Combine(raiz, Destino), null, ct).Archivos) : null;
+
     public override string? AvisoRestaurar =>
         Proceso is null ? null : T($"Cierra {Nombre} antes de restaurar.", $"Close {Nombre} before restoring.");
 }
@@ -81,12 +87,16 @@ public sealed class ElementoCarpeta : Elemento
 public sealed class ElementoExtra : Elemento
 {
     public required string Origen { get; init; }
+    private static readonly string[] Excluir = ["node_modules", ".venv", "__pycache__"];
 
     public override bool Disponible => Directory.Exists(Origen);
     public override long Medir(CancellationToken ct) => Directory.Exists(Origen) ? Sistema.Tamano(Origen, null, ct) : 0;
 
     public override Task<bool> CopiarAsync(string raiz, Action<string> log, CancellationToken ct) =>
-        Sistema.RobocopyAsync(Origen, Path.Combine(raiz, Destino), ["node_modules", ".venv", "__pycache__"], false, log, ct);
+        Sistema.RobocopyAsync(Origen, Path.Combine(raiz, Destino), Excluir, false, log, ct);
+
+    public override (int Origen, int Copia)? Verificar(string raiz, CancellationToken ct) =>
+        (Sistema.Contar(Origen, Excluir, ct).Archivos, Sistema.Contar(Path.Combine(raiz, Destino), null, ct).Archivos);
 
     public override Task<bool> RestaurarAsync(string raiz, Action<string> log, CancellationToken ct) =>
         Sistema.RobocopyAsync(Path.Combine(raiz, Destino), AdaptarRuta(Origen), null, true, log, ct);
@@ -188,7 +198,7 @@ public static class Catalogo
                 Id = "windows", Grupo = Grupo.Sistema, Destino = @"Sistema\Windows", Estimado = 10_000,
                 Nombre = T("Datos de Windows", "Windows details"),
                 Descripcion = T("Clave de producto, versión y configuración de red", "Product key, version and network settings"),
-                Copiar = Herramientas.GuardarInfoWindowsAsync, Restaurar = (_, log, _) => { log(T("Datos de Windows: consulta el archivo «windows.txt» de la copia.", "Windows details: see «windows.txt» in the backup.")); return Task.FromResult(true); },
+                Copiar = Herramientas.GuardarInfoWindowsAsync, Restaurar = Herramientas.DejarInfoWindows,
             },
         };
         return lista;
@@ -240,6 +250,8 @@ public sealed class Manifiesto
     public string Equipo { get; set; } = "";
     public string Usuario { get; set; } = "";
     public string Windows { get; set; } = "";
+    /// <summary>Las contraseñas WiFi y la clave de Windows están cifradas en protegido.lifeboat.</summary>
+    public bool Protegida { get; set; }
     public List<Entrada> Elementos { get; set; } = [];
 
     public sealed class Entrada

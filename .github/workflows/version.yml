@@ -1,0 +1,31 @@
+# Al subir una etiqueta vX.Y.Z: pasa las pruebas, genera el .exe y publica la versión en GitHub.
+name: Publicar versión
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test tests/Lifeboat.Pruebas/Lifeboat.Pruebas.csproj
+      - run: dotnet publish src/Lifeboat/Lifeboat.csproj -c Release -o publish
+      - name: Crear la versión
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $exe = "Lifeboat-$version-windows.exe"
+          Copy-Item publish/Lifeboat.exe $exe
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $notas = "Descarga **$exe** y ábrelo (no hace falta instalar nada).`n`nSHA-256: ``$hash``"
+          gh release create "${{ github.ref_name }}" $exe --title "Lifeboat $version" --notes $notas
